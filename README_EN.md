@@ -2,28 +2,47 @@
 
 English | [中文](README.md)
 
+> 📺 **Demo Video**: [Watch MemoGLM Deep Dive Demo](http://xhslink.com/o/6lvO6B99OjC)
+
 This project is a **deep secondary creation (innovation)** based on [Open-AutoGLM-Android](https://github.com/THUDM/Open-AutoGLM-Android), designed for the "AutoGLM Inspiration Secondary Creation Development" competition.
 
-Building upon the original AutoGLM, MemoGLM introduces **Memory Space**, **Dual Model Pipeline**, **Brand New UI Design**, and smarter **Task Flow Control**, further expanding the boundaries of Agent applications and making the model better understand your phone usage habits.
+Building upon the original AutoGLM, MemoGLM introduces two core architectural upgrades: **Dual Model Pipeline** and **Memory Space**, along with a **Brand New UI Design** and smarter **Task Flow Control**, further expanding the boundaries of Agent applications and making the model better understand your phone usage habits.
 
 ## 🌟 Core Innovation Features
 
-### 1. 🎨 Global Visual Redesign
-- **High-End Rounded Card Style**: Home and Chat UI completely refreshed with a unified rounded card design language.
+### 1. 🧠 Dual Model Pipeline
+
+MemoGLM pioneers a "Planning-Execution" separated dual-model collaboration mechanism, significantly improving the success rate and stability of complex tasks.
+
+- **🤝 Role Collaboration**:
+  - **Planning Model (GLM-4.6V)**: Acts as the "Brain", responsible for high-level cognition and decision-making. It analyzes intent and generates detailed step-by-step plans when the user sends the first instruction. If execution fails, it re-intervenes to analyze the error and dynamically update the plan.
+  - **Execution Model (AutoGLM-Phone-9B)**: Acts as the "Hands", focusing on specific operations for the current step (tapping, swiping, typing, etc.), ensuring faster response and more precise actions.
+- **⚙️ Independent Configuration**:
+  - Users can configure parameters for the Planning Model and Execution Model separately in the `ModelConfig` page.
+  - Supports independent URL validation to ensure stable connections for both models, meeting deployment needs in different network environments.
+- **🔄 Smart Dynamic Planning**:
+  - The system is no longer a rigid one-way execution but possesses "self-correction" capabilities. When encountering unknown interfaces or operation failures, the Planning Model re-evaluates based on the current screenshot and generates a new path to ensure continuous progress toward the goal.
+
+### 2. 💾 Memory Space
+
+To make the Agent a truly "personal" assistant, we built Memory Space, endowing MemoGLM with personalized long-term memory capabilities.
+
+- **🗺️ Personalized Interface Understanding**:
+  - Supports users in uploading app screenshots (e.g., home screen layout, specific app interfaces).
+  - **Multi-Page Tagging**: Users can tag page numbers for multiple screenshots separately, helping the large model build a "spatial map" of the user's phone to precisely understand the specific location of app icons (e.g., "My WeChat is on the top right of the second page").
+- **🗣️ Natural Language Memory Implantation**:
+  - Users can describe memories using natural language, such as "My notepad contains a shopping list" or "Always click recommend when opening Bilibili".
+  - **On-Demand Retrieval**: The model automatically retrieves and calls upon these memory details when executing relevant tasks, realizing true personalized customization without repeating instructions every time.
+- **🗂️ Structured Memory Management**:
+  - Memory summaries include folders, tags, and notes, facilitating user classification and management.
+  - Disabled traditional row/column modes in favor of a more intuitive, semantic management approach.
+
+### 3. 🎨 Global Visual Redesign
+- **High-End Rounded Card Style**: Home and Chat UI completely refreshed with a unified rounded card design language for visual pleasure.
 - **New Interaction Components**:
-  - Top: Summary Card + Status Pill
-  - Bottom: Rounded Input Bar + Localized Navigation
+  - Top: Summary Card + Status Pill, displaying real-time task progress and model status.
+  - Bottom: Rounded Input Bar + Localized Navigation for smoother operation.
 - **Architecture/Theme Optimization**: Adjusted theme colors and optimized color schemes to ensure a highly unified style across Navigation, Settings, and other pages.
-
-### 2. 🧠 Dual Model Pipeline
-- **Role Division**: Collaboration mechanism between **Planning Model (GLM-4.6V)** and **Execution Model (AutoGLM-Phone-9B)**.
-- **Independent Configuration**: ModelConfig page supports separate selection for Planning and Execution models, with independent URL validation.
-- **Smart Planning**: The Planning Model intervenes when the user sends the first instruction or when execution fails, generating or updating the task plan.
-
-### 3. 💾 Memory Space
-- **Personalized Understanding**: Supports uploading screenshots with page numbers; multiple screenshots can be tagged separately to help the large model understand the specific location of user apps.
-- **Natural Language Memory**: Supports describing memories in natural language (e.g., "My notepad contains..."), which the model calls upon as needed during task execution, realizing true personalization.
-- **Structured Management**: Memory summary includes folders, tags, and notes (rows/columns disabled).
 
 ### 4. ⚡ Task Flow & UX Enhancements
 - **Flow Control**: Execution loop supports **Pause**, **Resume**, and **Stop** operations, giving users more control.
