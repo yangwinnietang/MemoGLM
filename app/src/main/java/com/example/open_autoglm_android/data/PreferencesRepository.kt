@@ -3,10 +3,11 @@ package com.example.open_autoglm_android.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -23,13 +24,16 @@ object PreferenceKeys {
     val INPUT_MODE = intPreferencesKey("input_mode")
     val IMAGE_COMPRESSION_ENABLED = booleanPreferencesKey("image_compression_enabled")
     val IMAGE_COMPRESSION_LEVEL = intPreferencesKey("image_compression_level")
-    val ENABLED_APPS = stringSetPreferencesKey("enabled_apps")  // 存储已启用应用的包名集合
+    val ENABLED_APPS = stringSetPreferencesKey("enabled_apps")
+    val MEMORY_SPACE_ENABLED = booleanPreferencesKey("memory_space_enabled")
+    val PLANNER_MODEL_ID = longPreferencesKey("planner_model_id")
+    val EXECUTOR_MODEL_ID = longPreferencesKey("executor_model_id")
 }
 
 enum class InputMode(val value: Int) {
-    SET_TEXT(0),    // 直接设置文本
-    PASTE(1),       // 复制粘贴
-    IME(2);         // 输入法模拟
+    SET_TEXT(0),
+    PASTE(1),
+    IME(2);
 
     companion object {
         fun fromInt(value: Int) = InputMode.entries.firstOrNull { it.value == value } ?: SET_TEXT
@@ -68,6 +72,18 @@ class PreferencesRepository(private val context: Context) {
 
     val enabledApps: Flow<Set<String>> = context.dataStore.data.map { preferences ->
         preferences[PreferenceKeys.ENABLED_APPS] ?: emptySet()
+    }
+
+    val memorySpaceEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[PreferenceKeys.MEMORY_SPACE_ENABLED] ?: false
+    }
+
+    val plannerModelId: Flow<Long?> = context.dataStore.data.map { preferences ->
+        preferences[PreferenceKeys.PLANNER_MODEL_ID]
+    }
+
+    val executorModelId: Flow<Long?> = context.dataStore.data.map { preferences ->
+        preferences[PreferenceKeys.EXECUTOR_MODEL_ID]
     }
 
     suspend fun saveApiKey(apiKey: String) {
@@ -131,6 +147,32 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveMemorySpaceEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferenceKeys.MEMORY_SPACE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun savePlannerModelId(id: Long?) {
+        context.dataStore.edit { preferences ->
+            if (id == null) {
+                preferences.remove(PreferenceKeys.PLANNER_MODEL_ID)
+            } else {
+                preferences[PreferenceKeys.PLANNER_MODEL_ID] = id
+            }
+        }
+    }
+
+    suspend fun saveExecutorModelId(id: Long?) {
+        context.dataStore.edit { preferences ->
+            if (id == null) {
+                preferences.remove(PreferenceKeys.EXECUTOR_MODEL_ID)
+            } else {
+                preferences[PreferenceKeys.EXECUTOR_MODEL_ID] = id
+            }
+        }
+    }
+
     suspend fun getApiKeySync(): String? {
         return context.dataStore.data.map { it[PreferenceKeys.API_KEY] }.firstOrNull()
     }
@@ -181,5 +223,23 @@ class PreferencesRepository(private val context: Context) {
         return context.dataStore.data.map {
             it[PreferenceKeys.ENABLED_APPS]?.contains(packageName) ?: false
         }.firstOrNull() ?: false
+    }
+
+    suspend fun isMemorySpaceEnabledSync(): Boolean {
+        return context.dataStore.data.map {
+            it[PreferenceKeys.MEMORY_SPACE_ENABLED] ?: false
+        }.firstOrNull() ?: false
+    }
+
+    suspend fun getPlannerModelIdSync(): Long? {
+        return context.dataStore.data.map {
+            it[PreferenceKeys.PLANNER_MODEL_ID]
+        }.firstOrNull()
+    }
+
+    suspend fun getExecutorModelIdSync(): Long? {
+        return context.dataStore.data.map {
+            it[PreferenceKeys.EXECUTOR_MODEL_ID]
+        }.firstOrNull()
     }
 }

@@ -1,10 +1,38 @@
-# Open-AutoGLM-Android
+# MemoGLM - Inspiration Secondary Creation of AutoGLM Assistant
 
 English | [中文](README.md)
 
-An Android smartphone automation assistant based on Accessibility Service, using AutoGLM vision language model to perform phone operations through natural language instructions.
+This project is a **deep secondary creation (innovation)** based on [Open-AutoGLM-Android](https://github.com/THUDM/Open-AutoGLM-Android), designed for the "AutoGLM Inspiration Secondary Creation Development" competition.
 
-## Features
+Building upon the original AutoGLM, MemoGLM introduces **Memory Space**, **Dual Model Pipeline**, **Brand New UI Design**, and smarter **Task Flow Control**, further expanding the boundaries of Agent applications and making the model better understand your phone usage habits.
+
+## 🌟 Core Innovation Features
+
+### 1. 🎨 Global Visual Redesign
+- **High-End Rounded Card Style**: Home and Chat UI completely refreshed with a unified rounded card design language.
+- **New Interaction Components**:
+  - Top: Summary Card + Status Pill
+  - Bottom: Rounded Input Bar + Localized Navigation
+- **Architecture/Theme Optimization**: Adjusted theme colors and optimized color schemes to ensure a highly unified style across Navigation, Settings, and other pages.
+
+### 2. 🧠 Dual Model Pipeline
+- **Role Division**: Collaboration mechanism between **Planning Model (GLM-4.6V)** and **Execution Model (AutoGLM-Phone-9B)**.
+- **Independent Configuration**: ModelConfig page supports separate selection for Planning and Execution models, with independent URL validation.
+- **Smart Planning**: The Planning Model intervenes when the user sends the first instruction or when execution fails, generating or updating the task plan.
+
+### 3. 💾 Memory Space
+- **Personalized Understanding**: Supports uploading screenshots with page numbers; multiple screenshots can be tagged separately to help the large model understand the specific location of user apps.
+- **Natural Language Memory**: Supports describing memories in natural language (e.g., "My notepad contains..."), which the model calls upon as needed during task execution, realizing true personalization.
+- **Structured Management**: Memory summary includes folders, tags, and notes (rows/columns disabled).
+
+### 4. ⚡ Task Flow & UX Enhancements
+- **Flow Control**: Execution loop supports **Pause**, **Resume**, and **Stop** operations, giving users more control.
+- **Quick Phrases**: Support adding custom phrases and one-click sending to improve interaction efficiency.
+- **Friendly Prompts**: Comprehensive optimization of Chinese prompts and error messages to resolve potential errors in the original Chinese version, providing friendlier status feedback.
+
+---
+
+## Base Features
 
 - 🤖 **AI-Powered Automation**: Uses AutoGLM vision language model to understand screen content and perform operations
 - 📱 **No ADB Required**: Completely based on Android Accessibility Service, no computer connection needed
@@ -39,7 +67,9 @@ Download the APK file from the Releases page and install it on your Android devi
 3. Fill in the following information:
    - **API Key**: Your Zhipu AI API Key
    - **Base URL**: Default is `https://open.bigmodel.cn/api/paas/v4`
-   - **Model Name**: Default is `autoglm-phone`
+   - **Model Name**:
+     - **Planning Model**: Recommended `glm-4.6-v`
+     - **Execution Model**: Default `autoglm-phone`
 4. Click "Save Settings"
 
 ### 3. Enable Accessibility Service
@@ -58,13 +88,15 @@ Download the APK file from the Releases page and install it on your Android devi
    - "Open QQ then open xxx group"
    - "Search for milk tea on Meituan"
    - "Open WeChat and send a message to Zhang San"
-3. Click the "Send" button
-4. AI will automatically analyze the screen and perform operations
-5. A Toast notification will be displayed when the task is completed
+3. Or use **Quick Phrases** to send with one click
+4. Click the "Send" button
+5. AI will automatically analyze the screen and perform operations; you can **Pause** or **Stop** the task at any time
 
-### 5. Clear Conversation
+### 5. Using Memory Space
 
-- Click the delete icon on the right side of the top toolbar to clear conversation history and start a new session
+1. Go to the "Memory Space" page
+2. Upload app screenshots and tag page numbers
+3. Add natural language descriptions to tell the model your app layout habits
 
 ## Supported Operations
 
@@ -98,65 +130,6 @@ A: Please ensure:
 ### Q: Why did the task execution fail?
 
 A: Possible reasons:
-- Accessibility service is not enabled
-- API Key configuration is incorrect
-- Network connection issues
-- Task description is not clear enough
- - The system's battery optimization for this app is not set to "Unrestricted", causing background tasks to be killed
-
-### Q: How can I view the AI's thinking process?
-
-A: In the chat interface, click the "Expand thinking process" button in the assistant message to view it.
-
-## Technical Architecture
-
-- **UI Framework**: Jetpack Compose
-- **Architecture Pattern**: MVVM (Model-View-ViewModel)
-- **Network Requests**: Retrofit + OkHttp
-- **Data Storage**: DataStore Preferences
-- **Async Processing**: Kotlin Coroutines + Flow
-- **Accessibility Service**: Android AccessibilityService API
-
-## Development
-
-### Build Requirements
-
-- Android Studio Hedgehog or higher
-- JDK 11 or higher
-- Android SDK API 30 or higher
-
-### Build Steps
-
-```bash
-# Clone the project
-git clone https://github.com/xinzezhu/Open-AutoGLM-Android.git
-
-# Open the project
-cd Open-AutoGLM-Android
-
-# Open the project in Android Studio and build
-```
-
-## License
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
-
-## Acknowledgments
-
-- Thanks to the [Open-AutoGLM](https://github.com/zai-org/Open-AutoGLM) project for inspiration
-- Thanks to Zhipu AI for providing the AutoGLM model
-
-## Support the Author
-
-If this project is helpful to you, feel free to buy me a coffee ☕
-
-![Pay](pay.jpg)
-
-## Community
-
-QQ Group: 734202636
-
----
-
-**Note**: This project is for learning and research purposes only. When using this app, please comply with relevant laws and regulations and platform terms of use.
-
+- Unstable network connection
+- Invalid API Key or insufficient balance
+- Screen content is too complex for AI to recognize

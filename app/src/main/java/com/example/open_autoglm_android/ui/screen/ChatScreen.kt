@@ -5,20 +5,40 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
@@ -27,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -77,14 +98,43 @@ fun ChatScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f))
+    ) {
+        // 顶部摘要卡
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("AutoGLM 智能助手", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "规划 · 执行双模型 · 记忆驱动决策",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatusPill(text = if (uiState.isPaused) "已暂停" else if (uiState.isLoading) "执行中" else "待命")
+                    StatusPill(text = "实时任务")
+                }
+            }
+        }
 
         // 错误提示
         uiState.error?.let { error ->
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 colors =
                     CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer
@@ -108,106 +158,123 @@ fun ChatScreen(
             }
         }
 
-        // 消息列表
-        LazyColumn(
-            state = listState,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        // 消息区域
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            shape = RoundedCornerShape(26.dp),
+            tonalElevation = 1.dp,
+            color = MaterialTheme.colorScheme.background
         ) {
-            items(uiState.messages, key = { it.id }) { message ->
-                ChatMessageItem(
-                    message = message,
-                    onImageClick = { path ->
-                        val index = allImageMessages.indexOfFirst { it.imagePath == path }
-                        if (index != -1) {
-                            previewImageIndex = index
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(uiState.messages, key = { it.id }) { message ->
+                    ChatMessageItem(
+                        message = message,
+                        onImageClick = { path ->
+                            val index = allImageMessages.indexOfFirst { it.imagePath == path }
+                            if (index != -1) {
+                                previewImageIndex = index
+                            }
                         }
-                    }
-                )
-            }
+                    )
+                }
 
-            if (uiState.isLoading) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Start
-                    ) {
-                        Card(
-                            colors =
-                                CardDefaults.cardColors(
-                                    containerColor =
-                                        if (uiState.isPaused)
-                                            Color(0xFFFFF9C4) // 浅黄色背景表示暂停
-                                        else
-                                            MaterialTheme.colorScheme
-                                                .surfaceVariant
-                                )
+                if (uiState.isLoading) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start
                         ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Card(
+                                colors =
+                                    CardDefaults.cardColors(
+                                        containerColor =
+                                            if (uiState.isPaused)
+                                                Color(0xFFFFF9C4)
+                                            else
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                    )
                             ) {
-                                if (uiState.isPaused) {
-                                    Icon(
-                                        imageVector = Icons.Default.Pause,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = Color(0xFFFBC02D)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("任务已暂停", color = Color(0xFF827717))
-                                } else {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        "正在执行步骤 ${uiState.messages.filter { it.role == MessageRole.ASSISTANT }.size + 1}..."
-                                    )
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (uiState.isPaused) {
+                                        Icon(
+                                            imageVector = Icons.Default.Pause,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = Color(0xFFFBC02D)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("任务已暂停", color = Color(0xFF827717))
+                                    } else {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            "正在执行步骤 ${uiState.messages.filter { it.role == MessageRole.ASSISTANT }.size + 1}..."
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                item {
+                    QuickPhrasePanel(
+                        phrases = uiState.quickPhrases,
+                        onSend = { phrase -> viewModel.sendQuickPhrase(phrase) },
+                        onAdd = { phrase -> viewModel.addQuickPhrase(phrase) }
+                    )
+                }
             }
         }
 
+        // 底部输入区
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding(), shadowElevation = 8.dp
+                .imePadding()
+                .padding(12.dp),
+            tonalElevation = 8.dp,
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surface
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
                     value = userInput,
                     onValueChange = { userInput = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("输入任务描述...") },
+                    placeholder = { Text("输入任务描述，如“打开微信并搜索会议记录”") },
                     enabled = !uiState.isLoading,
-                    maxLines = 3
+                    maxLines = 4,
+                    shape = RoundedCornerShape(18.dp)
                 )
 
                 if (uiState.isLoading) {
-                    // 加载中显示暂停和停止按钮
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // 暂停/继续按钮
                         FilledIconButton(
                             onClick = { viewModel.togglePause() },
                             colors =
                                 IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = Color(0xFFFBC02D) // 黄色
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer
                                 )
                         ) {
                             Icon(
@@ -218,12 +285,11 @@ fun ChatScreen(
                             )
                         }
 
-                        // 停止按钮
                         FilledIconButton(
                             onClick = { viewModel.stopTask() },
                             colors =
                                 IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.error
+                                    containerColor = MaterialTheme.colorScheme.errorContainer
                                 )
                         ) {
                             Icon(
@@ -233,13 +299,13 @@ fun ChatScreen(
                         }
                     }
                 } else {
-                    // 非加载中显示发送按钮
                     Button(
                         onClick = {
                             viewModel.sendMessage(userInput)
                             userInput = ""
                         },
-                        enabled = userInput.isNotBlank()
+                        enabled = userInput.isNotBlank(),
+                        shape = RoundedCornerShape(18.dp)
                     ) { Text("发送") }
                 }
             }
@@ -530,7 +596,10 @@ fun ChatMessageItem(
                         } else {
                             MaterialTheme.colorScheme.surfaceVariant
                         }
-                )
+                ),
+            shape = RoundedCornerShape(18.dp),
+            border = if (isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 // 思考过程（可展开）
@@ -601,5 +670,93 @@ fun ChatMessageItem(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StatusPill(text: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        tonalElevation = 0.dp
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+}
+
+@Composable
+private fun QuickPhrasePanel(
+    phrases: List<String>,
+    onSend: (String) -> Unit,
+    onAdd: (String) -> Unit
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    var newPhrase by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("快捷短语", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = { showDialog = true }) {
+                Icon(Icons.Default.PlaylistAdd, contentDescription = "添加短语")
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            phrases.forEach { phrase ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .clickable { onSend(phrase) }
+                        .padding(horizontal = 0.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = phrase,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text("添加快捷短语") },
+            text = {
+                OutlinedTextField(
+                    value = newPhrase,
+                    onValueChange = { newPhrase = it },
+                    placeholder = { Text("请输入常用语") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val text = newPhrase.trim()
+                    if (text.isNotEmpty()) {
+                        onAdd(text)
+                        newPhrase = ""
+                        showDialog = false
+                    }
+                }) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) { Text("取消") }
+            }
+        )
     }
 }

@@ -1,28 +1,55 @@
 package com.example.open_autoglm_android.ui.screen
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.open_autoglm_android.data.database.ModelConfig
 import com.example.open_autoglm_android.ui.viewmodel.ModelConfigViewModel
 
-// URL验证函数
 private fun validateUrl(url: String): String {
-    if (url.isBlank()) {
-        return "URL不能为空"
-    }
+    if (url.isBlank()) return "URL 不能为空"
     val urlPattern =
         "^https?://[\\w\\-]+(\\.[\\w\\-]+)+([\\w\\-\\.,@?^=%&:/~\\+#]*[\\w\\-\\@?^=%&/~\\+#])?$"
     if (!Regex(urlPattern).matches(url)) {
-        return "URL格式无效，请输入以http://或https://开头的URL"
+        return "URL 格式无效，请输入 http:// 或 https:// 开头的地址"
     }
     return ""
 }
@@ -36,11 +63,9 @@ fun ModelConfigScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
-    // 编辑对话框状态
     var showEditDialog by remember { mutableStateOf(false) }
     var editingConfig by remember { mutableStateOf<ModelConfig?>(null) }
 
-    // 新建对话框状态
     var showAddDialog by remember { mutableStateOf(false) }
     var newConfigName by remember { mutableStateOf("") }
     var newApiKey by remember { mutableStateOf("") }
@@ -51,7 +76,7 @@ fun ModelConfigScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("模型配置管理") },
+                title = { Text("模型配置", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
@@ -59,44 +84,61 @@ fun ModelConfigScreen(
                 },
                 actions = {
                     IconButton(onClick = { showAddDialog = true }) {
-                        Icon(Icons.Filled.Add, contentDescription = "添加模型")
+                        Icon(Icons.Filled.Add, contentDescription = "新增模型")
                     }
                 }
             )
         }
-    ) {
+    ) { innerPadding ->
         LazyColumn(
             modifier = modifier
-                .padding(16.dp)
-                .padding(it)
+                .padding(innerPadding)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(uiState.modelConfigs) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("角色绑定", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            text = "规划模型: ${uiState.plannerModelId?.let { id -> uiState.modelConfigs.firstOrNull { it.id == id }?.name } ?: "未设置"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "执行模型: ${uiState.executorModelId?.let { id -> uiState.modelConfigs.firstOrNull { it.id == id }?.name } ?: uiState.selectedModel?.name ?: "未设置"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+
+            items(uiState.modelConfigs) { config ->
                 ModelConfigItem(
-                    modelConfig = it,
-                    onEdit = { config ->
+                    modelConfig = config,
+                    onEdit = {
                         editingConfig = config
                         showEditDialog = true
                     },
-                    onDelete = { config ->
-                        viewModel.deleteModelConfig(config)
-                    },
-                    onSelect = { config ->
-                        viewModel.selectModel(config.id)
-                    },
-                    isSelected = uiState.selectedModel?.id == it.id
+                    onDelete = { viewModel.deleteModelConfig(config) },
+                    onSelectExecutor = { viewModel.selectExecutor(config.id) },
+                    onSelectPlanner = { viewModel.selectPlanner(config.id) },
+                    isExecutorSelected = uiState.executorModelId == config.id || uiState.selectedModel?.id == config.id,
+                    isPlannerSelected = uiState.plannerModelId == config.id
                 )
-                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
 
-    // 添加模型对话框
     if (showAddDialog) {
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
             title = { Text("添加新模型") },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = newConfigName,
                         onValueChange = { newConfigName = it },
@@ -104,7 +146,6 @@ fun ModelConfigScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = newApiKey,
                         onValueChange = { newApiKey = it },
@@ -112,24 +153,20 @@ fun ModelConfigScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = newBaseUrl,
-                        onValueChange = { newBaseUrl = it },
-                        label = { Text(text = "Base URL") },
+                        onValueChange = {
+                            newBaseUrl = it
+                            newBaseUrlError = if (it.isNotBlank()) validateUrl(it) else ""
+                        },
+                        label = { Text("Base URL") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-//                        keyboardType = KeyboardType.Uri,
                         isError = newBaseUrlError.isNotEmpty(),
                         supportingText = {
-                            if (newBaseUrlError.isNotEmpty()) {
-                                Text(text = newBaseUrlError)
-                            } else {
-                                null
-                            }
+                            if (newBaseUrlError.isNotEmpty()) Text(newBaseUrlError)
                         }
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = newModelName,
                         onValueChange = { newModelName = it },
@@ -142,7 +179,6 @@ fun ModelConfigScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        // 验证URL
                         newBaseUrlError = validateUrl(newBaseUrl)
                         if (newBaseUrlError.isEmpty() && newConfigName.isNotBlank() && newApiKey.isNotBlank() && newModelName.isNotBlank()) {
                             viewModel.insertModelConfig(
@@ -167,14 +203,11 @@ fun ModelConfigScreen(
                 }
             },
             dismissButton = {
-                Button(onClick = { showAddDialog = false }) {
-                    Text("取消")
-                }
+                TextButton(onClick = { showAddDialog = false }) { Text("取消") }
             }
         )
     }
 
-    // 编辑模型对话框
     if (showEditDialog && editingConfig != null) {
         val config = editingConfig!!
         var editConfigName by remember { mutableStateOf(config.name) }
@@ -187,7 +220,7 @@ fun ModelConfigScreen(
             onDismissRequest = { showEditDialog = false },
             title = { Text("编辑模型") },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = editConfigName,
                         onValueChange = { editConfigName = it },
@@ -195,7 +228,6 @@ fun ModelConfigScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = editApiKey,
                         onValueChange = { editApiKey = it },
@@ -203,17 +235,18 @@ fun ModelConfigScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = editBaseUrl,
-                        onValueChange = { editBaseUrl = it },
+                        onValueChange = {
+                            editBaseUrl = it
+                            editBaseUrlError = if (it.isNotBlank()) validateUrl(it) else ""
+                        },
                         label = { Text("Base URL") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         isError = editBaseUrlError.isNotEmpty(),
                         supportingText = { if (editBaseUrlError.isNotEmpty()) Text(editBaseUrlError) }
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = editModelName,
                         onValueChange = { editModelName = it },
@@ -226,7 +259,6 @@ fun ModelConfigScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        // 验证URL
                         editBaseUrlError = validateUrl(editBaseUrl)
                         if (editBaseUrlError.isEmpty() && editConfigName.isNotBlank() && editApiKey.isNotBlank() && editModelName.isNotBlank()) {
                             viewModel.updateModelConfig(
@@ -241,15 +273,9 @@ fun ModelConfigScreen(
                         }
                     },
                     enabled = editConfigName.isNotBlank() && editApiKey.isNotBlank() && editBaseUrl.isNotBlank() && editModelName.isNotBlank() && editBaseUrlError.isEmpty()
-                ) {
-                    Text("保存")
-                }
+                ) { Text("保存") }
             },
-            dismissButton = {
-                Button(onClick = { showEditDialog = false }) {
-                    Text("取消")
-                }
-            }
+            dismissButton = { TextButton(onClick = { showEditDialog = false }) { Text("取消") } }
         )
     }
 }
@@ -259,12 +285,14 @@ fun ModelConfigItem(
     modelConfig: ModelConfig,
     onEdit: (ModelConfig) -> Unit,
     onDelete: (ModelConfig) -> Unit,
-    onSelect: (ModelConfig) -> Unit,
-    isSelected: Boolean
+    onSelectExecutor: (ModelConfig) -> Unit,
+    onSelectPlanner: (ModelConfig) -> Unit,
+    isExecutorSelected: Boolean,
+    isPlannerSelected: Boolean
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = if (isSelected) {
+        colors = if (isExecutorSelected) {
             CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
         } else {
             CardDefaults.cardColors()
@@ -273,7 +301,8 @@ fun ModelConfigItem(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -281,40 +310,44 @@ fun ModelConfigItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = modelConfig.name,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = modelConfig.modelName,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Text(text = modelConfig.name, style = MaterialTheme.typography.titleMedium)
+                    Text(text = modelConfig.modelName, style = MaterialTheme.typography.bodySmall)
                 }
                 RadioButton(
-                    selected = isSelected,
-                    onClick = { onSelect(modelConfig) }
+                    selected = isExecutorSelected,
+                    onClick = { onSelectExecutor(modelConfig) }
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Base URL: ${modelConfig.baseUrl}",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "API Key: ${modelConfig.apiKey.take(10)}...",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+            Text(text = "Base URL: ${modelConfig.baseUrl}", style = MaterialTheme.typography.bodySmall)
+            Text(text = "API Key: ${modelConfig.apiKey.take(12)}...", style = MaterialTheme.typography.bodySmall)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = { onEdit(modelConfig) }) {
-                    Text("编辑")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { onSelectPlanner(modelConfig) }) {
+                        Icon(
+                            imageVector = Icons.Default.Flag,
+                            contentDescription = null,
+                            tint = if (isPlannerSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (isPlannerSelected) "规划模型 (当前)" else "设为规划模型")
+                    }
+                    if (isExecutorSelected) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text("执行模型", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                TextButton(onClick = { onDelete(modelConfig) }) {
-                    Text("删除")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(onClick = { onEdit(modelConfig) }) { Icon(Icons.Filled.Edit, contentDescription = "编辑") }
+                    IconButton(onClick = { onDelete(modelConfig) }) { Icon(Icons.Filled.Delete, contentDescription = "删除") }
                 }
             }
         }

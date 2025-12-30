@@ -10,27 +10,34 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = EmeraldOnPrimary,
+    onPrimary = EmeraldPrimary,
+    primaryContainer = EmeraldPrimary,
+    onPrimaryContainer = EmeraldOnPrimary,
+    secondary = AccentBlue,
+    onSecondary = Color.White,
+    background = Color(0xFF0B1A16),
+    surface = Color(0xFF0F211C),
+    surfaceVariant = Color(0xFF1C2D27),
+    outline = EmeraldOutline,
+    tertiary = AccentYellow
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
+    primary = EmeraldPrimary,
+    onPrimary = EmeraldOnPrimary,
+    primaryContainer = EmeraldSurface,
+    onPrimaryContainer = EmeraldPrimary,
+    secondary = AccentBlue,
     onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+    background = Color(0xFFF5FBF8),
+    surface = EmeraldSurface,
+    surfaceVariant = EmeraldSurfaceVariant,
+    outline = EmeraldOutline,
+    tertiary = AccentYellow
 )
 
 @Composable

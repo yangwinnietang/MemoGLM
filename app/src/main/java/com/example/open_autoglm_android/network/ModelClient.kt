@@ -96,6 +96,33 @@ class ModelClient(
             throw Exception("API request failed: ${response.code()} ${response.message()}")
         }
     }
+
+    /**
+     * 通用原始请求，直接返回模型文本输出
+     */
+    suspend fun requestRaw(
+        messages: List<ChatMessage>,
+        modelName: String,
+        maxTokens: Int = 1500,
+        temperature: Double = 0.0,
+        topP: Double = 0.85
+    ): String {
+        val request = ChatRequest(
+            model = modelName,
+            messages = messages,
+            maxTokens = maxTokens,
+            temperature = temperature,
+            topP = topP,
+            frequencyPenalty = 0.0,
+            stream = false
+        )
+        val response = api.chatCompletion(request)
+        if (response.isSuccessful && response.body() != null) {
+            return response.body()!!.choices.firstOrNull()?.message?.content ?: ""
+        } else {
+            throw Exception("API request failed: ${response.code()} ${response.message()}")
+        }
+    }
     
     /**
      * 创建系统消息

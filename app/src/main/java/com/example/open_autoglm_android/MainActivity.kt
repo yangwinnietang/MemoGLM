@@ -11,13 +11,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,6 +44,7 @@ import com.example.open_autoglm_android.navigation.Screen
 import com.example.open_autoglm_android.ui.screen.AdvancedAuthScreen
 import com.example.open_autoglm_android.ui.screen.AppsScreen
 import com.example.open_autoglm_android.ui.screen.MainScreen
+import com.example.open_autoglm_android.ui.screen.MemorySpaceScreen
 import com.example.open_autoglm_android.ui.screen.ModelConfigScreen
 import com.example.open_autoglm_android.ui.screen.PromptLogScreen
 import com.example.open_autoglm_android.ui.screen.SettingsScreen
@@ -63,10 +73,10 @@ class MainActivity : ComponentActivity(), Shizuku.OnBinderReceivedListener,
 
     private var userService: IUserService? = null
     private val userServiceArgs = Shizuku.UserServiceArgs(ComponentName(APPLICATION_ID, UserService::class.java.name))
-            .daemon(false)
-            .processNameSuffix("adb_shell")
-            .debuggable(false)
-            .version(1)
+        .daemon(false)
+        .processNameSuffix("adb_shell")
+        .debuggable(false)
+        .version(1)
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,7 +90,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnBinderReceivedListener,
 
                 Scaffold(
                     bottomBar = {
-                        NavigationBar {
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceVariant) {
                             NavigationBarItem(
                                 icon = { Icon(Icons.Default.Home, contentDescription = "首页") },
                                 label = { Text("首页") },
@@ -103,6 +113,20 @@ class MainActivity : ComponentActivity(), Shizuku.OnBinderReceivedListener,
                                     selectedTab = Screen.Apps
                                     if (navController.currentDestination?.route != Screen.Apps.name) {
                                         navController.navigate(Screen.Apps.name) {
+                                            popUpTo(Screen.Main.name) { inclusive = false }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                }
+                            )
+                            NavigationBarItem(
+                                icon = { Icon(Icons.Default.Memory, contentDescription = "记忆") },
+                                label = { Text("记忆") },
+                                selected = selectedTab == Screen.MemorySpace,
+                                onClick = {
+                                    selectedTab = Screen.MemorySpace
+                                    if (navController.currentDestination?.route != Screen.MemorySpace.name) {
+                                        navController.navigate(Screen.MemorySpace.name) {
                                             popUpTo(Screen.Main.name) { inclusive = false }
                                             launchSingleTop = true
                                         }
@@ -176,6 +200,14 @@ class MainActivity : ComponentActivity(), Shizuku.OnBinderReceivedListener,
                                 AppsScreen(viewModel = appsViewModel)
                             }
                         }
+                        composable(Screen.MemorySpace.name) {
+                            Surface(
+                                modifier = Modifier.fillMaxSize(),
+                                color = MaterialTheme.colorScheme.background
+                            ) {
+                                MemorySpaceScreen()
+                            }
+                        }
                         composable(Screen.AdvancedAuth.name) {
                             Surface(
                                 modifier = Modifier.fillMaxSize(),
@@ -227,7 +259,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnBinderReceivedListener,
     }
 
     override fun onBinderReceived() {
-        Log.i(TAG, "Shizuku 服务已启动")
+        Log.i(TAG, "Shizuku 鏈嶅姟宸插惎鍔?")
         if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
             connectShizuku()
         } else {
@@ -236,11 +268,11 @@ class MainActivity : ComponentActivity(), Shizuku.OnBinderReceivedListener,
     }
 
     override fun onBinderDead() {
-        Log.i(TAG, "Shizuku 服务已终止")
+        Log.i(TAG, "Shizuku 鏈嶅姟宸茬粓姝�")
     }
 
     override fun onServiceConnected(p0: ComponentName?, binder: IBinder?) {
-        Log.i(TAG, "Shizuku 服务服务已连接")
+        Log.i(TAG, "Shizuku 鏈嶅姟鏈嶅姟宸茶繛鎺�")
         if (binder != null && binder.pingBinder()) {
             userService = IUserService.Stub.asInterface(binder)
             if (hasWriteSecureSettingsPermission(this@MainActivity)) {
@@ -255,7 +287,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnBinderReceivedListener,
                 if (code != -1) {
                     delay(500)
                     if (hasWriteSecureSettingsPermission(this@MainActivity)) {
-                        Toast.makeText(this@MainActivity, "无感保活已开启", Toast.LENGTH_SHORT)
+                        Toast.makeText(this@MainActivity, "鏃犳劅淇濇椿宸插紑鍚�", Toast.LENGTH_SHORT)
                             .show()
                         AccessibilityServiceHelper.ensureServiceEnabledViaSecureSettings(this@MainActivity)
                     }
@@ -265,21 +297,21 @@ class MainActivity : ComponentActivity(), Shizuku.OnBinderReceivedListener,
     }
 
     override fun onServiceDisconnected(p0: ComponentName?) {
-        Log.i(TAG, "Shizuku 服务服务已断开")
+        Log.i(TAG, "Shizuku 鏈嶅姟鏈嶅姟宸叉柇寮€")
     }
 
     override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
         if (grantResult == PackageManager.PERMISSION_GRANTED) {
-            Log.i(TAG, "Shizuku 授权成功")
+            Log.i(TAG, "Shizuku 鎺堟潈鎴愬姛")
             connectShizuku()
         } else {
-            Log.i(TAG, "Shizuku 授权失败")
+            Log.i(TAG, "Shizuku 鎺堟潈澶辫触")
         }
     }
 
     private fun connectShizuku() {
         if (userService != null) {
-            Log.i(TAG, "已连接Shizuku服务")
+            Log.i(TAG, "宸茶繛鎺hizuku鏈嶅姟")
             return
         }
 

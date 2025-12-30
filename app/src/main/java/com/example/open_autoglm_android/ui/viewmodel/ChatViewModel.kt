@@ -6,9 +6,11 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.open_autoglm_android.data.ConversationRepository
+import com.example.open_autoglm_android.data.MemorySpaceRepository
 import com.example.open_autoglm_android.data.PreferencesRepository
 import com.example.open_autoglm_android.data.database.AppDatabase
 import com.example.open_autoglm_android.data.database.Conversation
+import com.example.open_autoglm_android.data.database.ModelConfig
 import com.example.open_autoglm_android.data.database.ModelConfigRepository
 import com.example.open_autoglm_android.data.database.SavedChatMessage
 import com.example.open_autoglm_android.domain.ActionExecutor
@@ -20,6 +22,7 @@ import com.example.open_autoglm_android.service.AutoGLMAccessibilityService
 import com.example.open_autoglm_android.service.FloatingWindowService
 import com.example.open_autoglm_android.util.BitmapUtils
 import com.example.open_autoglm_android.util.DeviceUtils
+import com.example.open_autoglm_android.util.ErrorLogger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,7 +57,12 @@ data class ChatUiState(
     val conversations: List<Conversation> = emptyList(),
     val currentConversationId: String? = null,
     val currentConversationTitle: String? = null,
-    val isDrawerOpen: Boolean = false
+    val isDrawerOpen: Boolean = false,
+    val quickPhrases: List<String> = listOf(
+        "打开微信并搜索会议记录",
+        "整理主屏截图到记忆空间",
+        "清理通知并截图"
+    )
 )
 
 data class StepTiming(
@@ -65,16 +73,23 @@ data class StepTiming(
     val totalMs: Long = 0
 )
 
+data class PlannerPlan(
+    val planText: String,
+    val reasoning: String? = null
+)
+
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     
     private val preferencesRepository = PreferencesRepository(application)
     private val conversationRepository = ConversationRepository(application)
     private val modelConfigRepository = ModelConfigRepository(AppDatabase.getDatabase(application).modelConfigDao())
+    private val memorySpaceRepository = MemorySpaceRepository(AppDatabase.getDatabase(application).memoryAppDao())
     
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
     
-    private var modelClient: ModelClient? = null
+    private var plannerClient: ModelClient? = null
+    private var executorClient: ModelClient? = null
     private var actionExecutor: ActionExecutor? = null
     private var currentTaskJob: Job? = null
     
@@ -90,7 +105,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val selectedModel = modelConfigRepository.getSelectedModelConfigSync()
             val baseUrl = selectedModel?.baseUrl ?: "https://open.bigmodel.cn/api/paas/v4"
             val apiKey = selectedModel?.apiKey ?: "EMPTY"
-            modelClient = ModelClient(getApplication(), baseUrl, apiKey)
+            executorClient = ModelClient(getApplication(), baseUrl, apiKey)
+            plannerClient = ModelClient(getApplication(), baseUrl, apiKey)
             
             // 初始化 ActionExecutor
             AutoGLMAccessibilityService.getInstance()?.let { service ->
@@ -118,7 +134,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 modelConfigRepository.selectedModelConfig.collect { selectedModel ->
                     if (selectedModel != null) {
                         // 更新ModelClient
-                        modelClient = ModelClient(getApplication(), selectedModel.baseUrl, selectedModel.apiKey)
+                        executorClient = ModelClient(getApplication(), selectedModel.baseUrl, selectedModel.apiKey)
+                        plannerClient = ModelClient(getApplication(), selectedModel.baseUrl, selectedModel.apiKey)
                     }
                 }
             }
@@ -242,18 +259,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(isDrawerOpen = false)
     }
     
+    fun addQuickPhrase(phrase: String) {
+        if (phrase.isBlank()) return
+        val current = _uiState.value.quickPhrases.toMutableList()
+        if (!current.contains(phrase)) {
+            current.add(phrase)
+            _uiState.value = _uiState.value.copy(quickPhrases = current)
+        }
+    }
+
+    fun sendQuickPhrase(phrase: String) {
+        sendMessage(phrase)
+    }
+    
     fun sendMessage(userInput: String) {
         if (userInput.isBlank() || _uiState.value.isLoading) return
         
         val accessibilityService = AutoGLMAccessibilityService.getInstance()
         if (accessibilityService == null) {
             _uiState.value = _uiState.value.copy(
-                error = "无障碍服务未启用，请前往设置开启"
+                error = "Accessibility service is not enabled. Please enable it first."
             )
             return
         }
         
-        // 清空当前对话的消息（开始新任务）
         _uiState.value = _uiState.value.copy(
             messages = emptyList(),
             taskCompletedMessage = null,
@@ -276,44 +305,57 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         
         currentTaskJob = viewModelScope.launch {
             try {
-                // 在每次任务开始前，重新加载 AppRegistry，以确保最新的映射配置被加载
                 AppRegistry.initialize(getApplication())
-                
-                // 重新初始化 ModelClient（以防配置变化）
 
-                val selectedModel =   modelConfigRepository.getSelectedModelConfigSync()
-                val baseUrl = selectedModel?.baseUrl ?: "https://open.bigmodel.cn/api/paas/v4"
-                val apiKey = selectedModel?.apiKey ?: "EMPTY"
-                val modelName = selectedModel?.modelName ?: "autoglm-phone"
-                
-                if (apiKey == "EMPTY" || apiKey.isEmpty()) {
+                val plannerConfig = resolvePlannerConfig()
+                val executorConfig = resolveExecutorConfig()
+                if (plannerConfig == null || executorConfig == null) {
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        error = "请先在设置页面配置 API Key"
+                        error = "Please configure and select planner/executor models first."
                     )
                     return@launch
                 }
-                
-                modelClient = ModelClient(getApplication(), baseUrl, apiKey)
+
+                if (executorConfig.apiKey.isBlank() || executorConfig.apiKey == "EMPTY") {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = "Please fill the executor model API Key in model settings."
+                    )
+                    return@launch
+                }
+
+                if (plannerConfig.apiKey.isBlank() || plannerConfig.apiKey == "EMPTY") {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = "Please fill the planner model API Key in model settings."
+                    )
+                    return@launch
+                }
+
+                val executorModelName = executorConfig.modelName.ifBlank { "autoglm-phone-9b" }
+                val plannerModelName = plannerConfig.modelName.ifBlank { "glm-4.6v" }
+
+                executorClient = ModelClient(getApplication(), executorConfig.baseUrl, executorConfig.apiKey)
+                plannerClient = ModelClient(getApplication(), plannerConfig.baseUrl, plannerConfig.apiKey)
                 actionExecutor = ActionExecutor(accessibilityService)
-                
-                // 清空消息上下文，开始新的任务
+
+                val memorySummary = buildMemorySummary()
+
                 messageContext.clear()
                 stepTimings.clear()
-                
-                // 保存用户消息
+
                 saveCurrentMessages()
+
+                executeTaskLoop(userInput, executorModelName, plannerModelName, memorySummary)
                 
-                // 执行任务循环
-                executeTaskLoop(userInput, modelName)
-                
-            } catch (e: CancellationException) {
-                Log.d("ChatViewModel", "任务已取消")
-                FloatingWindowService.getInstance()?.updateStatus("已停止", 0, "用户手动停止")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                Log.d("ChatViewModel", "Task cancelled")
+                FloatingWindowService.getInstance()?.updateStatus("Paused", 0, "User stopped")
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = "错误: ${e.message}"
+                    error = "Error: ${e.message}"
                 )
             } finally {
                 _uiState.value = _uiState.value.copy(isLoading = false)
@@ -322,9 +364,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * 停止当前任务
-     */
     fun stopTask() {
         currentTaskJob?.cancel()
         currentTaskJob = null
@@ -344,66 +383,54 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(isPaused = newState)
         FloatingWindowService.getInstance()?.updatePauseStatus(newState)
     }
-    
-    private suspend fun executeTaskLoop(userPrompt: String, modelName: String) {
+    private suspend fun executeTaskLoop(userPrompt: String, executorModelName: String, plannerModelName: String, memorySummary: String) {
         val accessibilityService = AutoGLMAccessibilityService.getInstance() ?: return
-        val client = modelClient ?: return
+        val client = executorClient ?: return
+        val planner = plannerClient
         val executor = actionExecutor ?: return
-        
+
         var stepCount = 0
         val maxSteps = 50
-        
         var retryCount = 0
+        var currentPlan: PlannerPlan? = null
 
-        // 获取图片压缩配置
         val compressionEnabled = preferencesRepository.getImageCompressionEnabledSync()
         val compressionLevel = if (compressionEnabled) preferencesRepository.getImageCompressionLevelSync() else 80
-        
+
         while (stepCount < maxSteps) {
             val stepStartTime = System.currentTimeMillis()
             
-            // 检查暂停状态
             while (_uiState.value.isPaused) {
                 delay(500)
-                yield() // 检查协程是否已被取消，比直接访问 coroutineContext 更安全
+                yield()
             }
 
-            Log.d("ChatViewModel", "执行步骤 $stepCount")
-            
-            // 更新悬浮窗状态
-            FloatingWindowService.getInstance()?.updateStatus("执行中", stepCount, "正在检测当前状态...")
+            FloatingWindowService.getInstance()?.updateStatus("执行中", stepCount, "准备截屏并理解界面...")
 
-            // 使用 safeCurrentApp 获取当前应用 (包含 rootInActiveWindow 兜底)
             val currentApp = accessibilityService.safeCurrentApp
-            Log.d("ChatViewModel", "当前应用: $currentApp")
-
             val myPackageName = getApplication<Application>().packageName
             val isAutoGLMForeground = currentApp == myPackageName
 
-            // 如果已经在任务中（非第一步）且回到了主应用前台，通常建议等待用户切换回目标应用，避免模型在主应用内乱操作
             if (isAutoGLMForeground && stepCount > 0) {
-                Log.d("ChatViewModel", "任务执行中检测到回到本应用，等待用户切换...")
                 FloatingWindowService.getInstance()?.updateStatus("执行中", stepCount, "等待切回目标应用...")
                 delay(2000)
                 continue
             }
-            
-            // 截图：如果当前在本应用前台，跳过截图发送以保护隐私
+
             val screenshotStartTime = System.currentTimeMillis()
             val screenshot = if (isAutoGLMForeground) {
-                Log.d("ChatViewModel", "当前在本应用前台，跳过截图以保护隐私")
                 null
             } else {
                 accessibilityService.takeScreenshotSuspend()
             }
             val screenshotDuration = System.currentTimeMillis() - screenshotStartTime
-            
+
             if (screenshot == null && !isAutoGLMForeground) {
                 val androidVersion = android.os.Build.VERSION.SDK_INT
                 val errorMessage = if (androidVersion < android.os.Build.VERSION_CODES.R) {
-                    "无法获取屏幕截图：需要 Android 11 (API 30) 及以上版本，当前版本: Android ${android.os.Build.VERSION.RELEASE} (API $androidVersion)"
+                    "截屏失败：当前系统低于 Android 11(API 30)，请升级或手动授权截屏。当前版本: Android ${android.os.Build.VERSION.RELEASE} (API $androidVersion)"
                 } else {
-                    "无法获取屏幕截图，请确保无障碍服务已启用并授予截图权限。如果已启用，请尝试重启应用。"
+                    "截屏失败：请检查截屏权限是否已授予。"
                 }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -411,86 +438,94 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 return
             }
-            
-            // 检查截图是否全黑（在模拟器上可能无法正常截图，所以跳过检测）
+
             if (screenshot != null) {
                 val isEmulator = DeviceUtils.isEmulator()
                 if (BitmapUtils.isBitmapBlack(screenshot)) {
-                    if (isEmulator) {
-                        // 在模拟器上，截图可能无法正常工作，但仍然尝试继续
-                        Log.w("ChatViewModel", "检测到模拟器环境，截图是全黑的，但继续执行（模拟器限制）")
-                        // 不返回，继续执行
-                    } else {
-                        // 在真机上，如果截图是全黑的，给出错误提示
+                    if (!isEmulator) {
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
-                            error = "截图是全黑的，可能是应用设置了 FLAG_SECURE 防止截图，或者是应用正在启动中。请稍后再试。\n\n提示：如果在模拟器上运行，截图功能可能无法正常工作，建议在真机上测试。"
+                            error = "截屏内容为空或全黑，请检查权限或稍后重试。"
                         )
                         return
                     }
                 }
             }
-            
-            // 构建消息上下文
+
+            if (stepCount == 0 && planner != null) {
+                try {
+                    currentPlan = generatePlannerPlan(planner, plannerModelName, userPrompt, memorySummary, screenshot, currentApp)
+                    currentPlan?.let { plan ->
+                        val planMessage = ChatMessage(
+                            id = "plan_${System.currentTimeMillis()}",
+                            role = MessageRole.ASSISTANT,
+                            content = "[Planner]\n${plan.planText}",
+                            thinking = plan.reasoning,
+                            action = "Planner plan"
+                        )
+                        _uiState.value = _uiState.value.copy(messages = _uiState.value.messages + planMessage)
+                        saveCurrentMessages()
+                    }
+                } catch (e: Exception) {
+                    ErrorLogger.log(getApplication(), "ChatViewModel", "Planner plan failed: ${e.message}")
+                }
+            }
+
             if (stepCount == 0) {
-                // 第一次调用：添加系统消息和用户消息（包含原始任务）
                 if (messageContext.isEmpty()) {
                     messageContext.add(client.createSystemMessage())
                 }
-                messageContext.add(client.createUserMessage(userPrompt, screenshot, currentApp, compressionLevel))
+                val enrichedPrompt = buildString {
+                    append(userPrompt)
+                    if (memorySummary.isNotBlank()) {
+                        append("\n[memory_space]\n")
+                        append(memorySummary)
+                    }
+                    currentPlan?.let {
+                        append("\n[planner_plan]\n")
+                        append(it.planText)
+                    }
+                }
+                messageContext.add(client.createUserMessage(enrichedPrompt, screenshot, currentApp, compressionLevel))
             } else {
-                // 后续调用：只添加屏幕信息
                 messageContext.add(client.createScreenInfoMessage(screenshot, currentApp, compressionLevel))
             }
-            
-            // 更新悬浮窗状态
-            FloatingWindowService.getInstance()?.updateStatus("执行中", stepCount, "调用模型...")
-            
-            // 调用模型（使用消息上下文）
+
+            FloatingWindowService.getInstance()?.updateStatus("执行中", stepCount, "等待模型生成指令...")
+
             val networkStartTime = System.currentTimeMillis()
             val messagesList: List<NetworkChatMessage> = messageContext.toList()
             val response = client.request(
                 messages = messagesList,
-                modelName = modelName
+                modelName = executorModelName
             )
             val networkDuration = System.currentTimeMillis() - networkStartTime
-            Log.d("ChatViewModel", "模型响应: thinking=${response.thinking.take(100)}, action=${response.action.take(100)}")
             
-            // 添加助手消息到上下文
             messageContext.add(client.createAssistantMessage(response.thinking, response.action))
-            
-            // 从上下文中移除最后一条用户消息的图片（节省 token，参考原项目）
-            // 在执行动作后，移除图片只保留文本，这样可以节省大量 token
+
             if (messageContext.size >= 2) {
                 val lastUserMessageIndex = messageContext.size - 2
                 val lastUserMessage = messageContext[lastUserMessageIndex]
                 if (lastUserMessage.role == "user") {
-                    // 移除图片，只保留文本
                     messageContext[lastUserMessageIndex] = client.removeImagesFromMessage(lastUserMessage)
-                    Log.d("ChatViewModel", "已移除最后一条用户消息中的图片，节省 token")
                 }
             }
-            
-            // 如果模型返回的是 finish，则直接结束，不再执行动作
+
             val isFinishAction = response.action.contains("\"_metadata\":\"finish\"") ||
                 response.action.contains("\"_metadata\": \"finish\"") ||
                 response.action.lowercase().contains("finish(")
-            
-            // 更新悬浮窗状态
-            FloatingWindowService.getInstance()?.updateStatus("执行中", stepCount, "执行动作...")
-            
-            // 解析并执行动作
+
+            FloatingWindowService.getInstance()?.updateStatus("执行中", stepCount, "正在执行指令...")
+
             val executionStartTime = System.currentTimeMillis()
             val displayMetrics = getApplication<Application>().resources.displayMetrics
-            val result = actionExecutor?.execute(
+            val result = executor.execute(
                 response.action,
                 screenshot?.width ?: displayMetrics.widthPixels,
                 screenshot?.height ?: displayMetrics.heightPixels
-            ) ?: ExecuteResult(false, "ActionExecutor is null")
+            )
             val executionDuration = System.currentTimeMillis() - executionStartTime
-            Log.d("ChatViewModel", "动作执行结果: success=${result.success}, message=${result.message}")
-            
-            // 记录耗时
+
             val stepTotalDuration = System.currentTimeMillis() - stepStartTime
             stepTimings.add(
                 StepTiming(
@@ -501,8 +536,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     totalMs = stepTotalDuration
                 )
             )
-            
-            // 如果执行成功且有截图，生成标记过的截图
+
             var savedImagePath: String? = null
             if (result.success && screenshot != null && result.actionDetail != null) {
                 val detail = result.actionDetail
@@ -525,72 +559,63 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     savedImagePath = BitmapUtils.saveBitmap(getApplication(), markedBitmap)
                     markedBitmap.recycle()
                 } else {
-                    // 如果没有特定标记，也保存原始截图以便回看
                     savedImagePath = BitmapUtils.saveBitmap(getApplication(), screenshot)
                 }
             }
 
-            // 添加助手消息到UI
             val assistantMessage = ChatMessage(
-                id = "${System.currentTimeMillis()}_$stepCount",
+                id = "${System.currentTimeMillis()}_${stepCount}",
                 role = MessageRole.ASSISTANT,
                 content = response.action,
                 thinking = response.thinking,
                 action = response.action,
                 imagePath = savedImagePath
             )
-            
+
             _uiState.value = _uiState.value.copy(
                 messages = _uiState.value.messages + assistantMessage
             )
             
-            // 保存消息
             saveCurrentMessages()
 
             if (isFinishAction) {
                 val completionMessage = extractFinishMessage(response.action) ?: result.message ?: resultMessageFallback(response.action)
-                FloatingWindowService.getInstance()?.updateStatus("已完成", stepCount, completionMessage)
+                FloatingWindowService.getInstance()?.updateStatus("完成", stepCount, completionMessage)
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     taskCompletedMessage = completionMessage
                 )
-                // 确保返回应用
                 executor.bringAppToForeground()
-                Log.d("ChatViewModel", "任务完成(finish动作): $completionMessage")
                 return
             }
-            
-            val isFinished = result.message != null && (result.message!!.contains("完成") || 
-                result.message!!.contains("finish"))
-            
+
+            val isFinished = result.message != null && (result.message!!.contains("完成") ||
+                result.message!!.lowercase().contains("finish"))
+
             if (isFinished) {
-                // 任务完成
                 val completionMessage = result.message ?: "任务已完成"
-                FloatingWindowService.getInstance()?.updateStatus("已完成", stepCount, completionMessage)
+                FloatingWindowService.getInstance()?.updateStatus("完成", stepCount, completionMessage)
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     taskCompletedMessage = completionMessage
                 )
-                // 确保返回应用
                 executor.bringAppToForeground()
-                Log.d("ChatViewModel", "任务完成: $completionMessage")
                 return
             }
-            
+
             if (!result.success) {
-                val isNonRetryableError = result.message?.contains("未启用") == true ||
-                                         result.message?.contains("不在白名单") == true ||
-                                         result.message?.contains("应用管理页面") == true
+                ErrorLogger.log(getApplication(), "ChatViewModel", "Action failed: ${result.message}")
+                val isNonRetryableError = result.message?.contains("权限") == true ||
+                                         result.message?.contains("denied", ignoreCase = true) == true ||
+                                         result.message?.contains("forbid", ignoreCase = true) == true
                 
                 if (isNonRetryableError) {
-                    val errorMessage = result.message ?: "操作被阻止"
-                    Log.e("ChatViewModel", "遇到不可重试的错误，终止任务: $errorMessage")
-                    FloatingWindowService.getInstance()?.updateStatus("已停止", stepCount, errorMessage)
+                    val errorMessage = result.message ?: "当前操作权限不足，请检查设置。"
+                    FloatingWindowService.getInstance()?.updateStatus("失败", stepCount, errorMessage)
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         error = errorMessage
                     )
-                    
                     val errorTimestamp = System.currentTimeMillis()
                     val errorMsg = ChatMessage(
                         id = "error_${errorTimestamp}",
@@ -601,25 +626,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.value = _uiState.value.copy(
                         messages = _uiState.value.messages + errorMsg
                     )
-                    
                     executor.bringAppToForeground()
                     return
                 }
-                
-                retryCount++
-                Log.w("ChatViewModel", "动作执行失败，准备重试 ($retryCount/3): ${result.message}")
 
-                // 如果是 JSON 解析/格式错误，给模型一条明确的反馈消息
-                val parseError = result.message?.contains("无法从响应中提取有效的 JSON 动作") == true
+                val parseError = result.message?.contains("JSON", ignoreCase = true) == true
                 if (parseError) {
                     val feedbackText = buildString {
-                        appendLine("上一步你的输出格式错误，无法解析为合法的动作指令。")
-                        appendLine("请严格按照系统提示中的格式，仅输出以下两种之一：")
+                        appendLine("指令解析失败，请严格输出 JSON 或函数格式：")
+                        appendLine("只允许：")
                         appendLine("1) do(action=\"...\", ...)")
                         appendLine("2) finish(message=\"...\")")
-                        appendLine("不要输出列表、自然语言说明或其他非规范格式。")
+                        appendLine("不要输出多条指令或非 JSON 文本。")
                         appendLine()
-                        append("你上一次的输出是：")
+                        append("收到的内容：")
                         append(response.action.take(200))
                     }
                     messageContext.add(
@@ -633,51 +653,191 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         )
                     )
-                    Log.d("ChatViewModel", "已向模型反馈格式错误，要求按规范重新输出动作")
                 }
 
+                planner?.let { plannerClient ->
+                    try {
+                        val recoveryPlan = generateRecoveryPlan(plannerClient, plannerModelName, userPrompt, memorySummary, screenshot, result.message ?: response.action)
+                        if (recoveryPlan != null) {
+                            currentPlan = recoveryPlan
+                            val recoveryText = "Last failure: ${result.message ?: "unknown"}\\nNew plan:\\n${recoveryPlan.planText}"
+                            messageContext.add(
+                                NetworkChatMessage(
+                                    role = "user",
+                                    content = listOf(
+                                        com.example.open_autoglm_android.network.dto.ContentItem(
+                                            type = "text",
+                                            text = recoveryText
+                                        )
+                                    )
+                                )
+                            )
+                            _uiState.value = _uiState.value.copy(
+                                messages = _uiState.value.messages + ChatMessage(
+                                    id = "plan_update_${System.currentTimeMillis()}",
+                                    role = MessageRole.ASSISTANT,
+                                    content = recoveryPlan.planText,
+                                    thinking = recoveryPlan.reasoning,
+                                    action = "Updated plan after failure"
+                                )
+                            )
+                            saveCurrentMessages()
+                        }
+                    } catch (e: Exception) {
+                        ErrorLogger.log(getApplication(), "ChatViewModel", "Recovery planning failed: ${e.message}")
+                    }
+                }
+
+                retryCount++
                 if (retryCount >= 10) {
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        error = result.message ?: "执行动作失败"
+                        error = result.message ?: "尝试多次后仍失败，请检查当前界面或权限。"
                     )
-                    // 失败也尝试返回应用
                     executor.bringAppToForeground()
-                    Log.e("ChatViewModel", "重试超过上限，结束流程: ${result.message}")
                     return
                 }
-
-                // 重试：继续下一轮循环，重新截屏并请求模型
                 delay(800)
                 continue
             } else {
-                // 成功则重置重试计数
                 retryCount = 0
             }
-            
-            // 等待界面稳定
+
             delay(1000)
             stepCount++
         }
         
-        FloatingWindowService.getInstance()?.updateStatus("已停止", stepCount, "达到最大步数限制")
+        FloatingWindowService.getInstance()?.updateStatus("终止", stepCount, "Reached max step limit")
         _uiState.value = _uiState.value.copy(
             isLoading = false,
-            error = "达到最大步数限制"
+            error = "Reached maximum step limit"
         )
         executor.bringAppToForeground()
-        Log.w("ChatViewModel", "达到最大步数限制")
     }
-    
-    /**
-     * 获取当前发送给模型的完整提示词日志
-     */
+
+    private suspend fun resolvePlannerConfig(): ModelConfig? {
+        val plannerId = preferencesRepository.getPlannerModelIdSync()
+        return if (plannerId != null) {
+            modelConfigRepository.getModelConfigById(plannerId)
+        } else {
+            modelConfigRepository.getSelectedModelConfigSync()
+        }
+    }
+
+    private suspend fun resolveExecutorConfig(): ModelConfig? {
+        val executorId = preferencesRepository.getExecutorModelIdSync()
+        return if (executorId != null) {
+            modelConfigRepository.getModelConfigById(executorId)
+        } else {
+            modelConfigRepository.getSelectedModelConfigSync()
+        }
+    }
+
+    private suspend fun buildMemorySummary(): String {
+        val enabled = preferencesRepository.isMemorySpaceEnabledSync()
+        if (!enabled) return "memory_space disabled"
+        val entries = memorySpaceRepository.getAllOnce()
+        if (entries.isEmpty()) return "memory_space empty"
+        return entries.joinToString(separator = "; ") { entry ->
+            buildString {
+                append("${entry.appName}@page ${entry.pageIndex}")
+                entry.folder?.let { folder -> append(" folder:$folder") }
+                entry.tags?.let { tag -> append(" tags:$tag") }
+                entry.note?.let { note -> append(" note:${note.take(40)}") }
+            }
+        }
+    }
+
+    private suspend fun generatePlannerPlan(
+        planner: ModelClient,
+        plannerModelName: String,
+        userPrompt: String,
+        memorySummary: String,
+        screenshot: Bitmap?,
+        currentApp: String?
+    ): PlannerPlan? {
+        val systemPrompt = """
+            你是规划模型，请基于截图、用户目标和 memory_space 生成执行计划。
+            输出 JSON: {"plan":[{"step":"...", "expect":"..."}],"next_action_hint":"...","summary":"..."}
+            计划请精炼、中文描述。
+        """.trimIndent()
+        val userText = buildString {
+            appendLine("用户目标: $userPrompt")
+            appendLine("memory_space: $memorySummary")
+            appendLine("如果有截图，请结合界面给出下一步操作。")
+        }
+        val messages = listOf(
+            com.example.open_autoglm_android.network.dto.ChatMessage(
+                role = "system",
+                content = listOf(com.example.open_autoglm_android.network.dto.ContentItem(type = "text", text = systemPrompt))
+            ),
+            planner.createUserMessage(userText, screenshot, currentApp, 80)
+        )
+        val raw = planner.requestRaw(messages, plannerModelName, maxTokens = 900, temperature = 0.2)
+        val planJson = extractJsonBlock(raw) ?: raw
+        return PlannerPlan(planText = planJson, reasoning = raw.take(500))
+    }
+
+    private suspend fun generateRecoveryPlan(
+        planner: ModelClient,
+        plannerModelName: String,
+        userPrompt: String,
+        memorySummary: String,
+        screenshot: Bitmap?,
+        failureReason: String
+    ): PlannerPlan? {
+        val systemPrompt = """
+            你是恢复规划模型，需要根据失败原因生成修正后的操作计划。
+            输出 JSON: {"plan":[{"step":"...", "expect":"..."}],"next_action_hint":"...","summary":"..."}
+        """.trimIndent()
+        val userText = buildString {
+            appendLine("用户目标: $userPrompt")
+            appendLine("memory_space: $memorySummary")
+            appendLine("失败原因: $failureReason")
+            appendLine("请给出新的执行路径。")
+        }
+        val messages = listOf(
+            com.example.open_autoglm_android.network.dto.ChatMessage(
+                role = "system",
+                content = listOf(com.example.open_autoglm_android.network.dto.ContentItem(type = "text", text = systemPrompt))
+            ),
+            planner.createUserMessage(userText, screenshot, null, 70)
+        )
+        val raw = planner.requestRaw(messages, plannerModelName, maxTokens = 700, temperature = 0.2)
+        val planJson = extractJsonBlock(raw) ?: raw
+        return PlannerPlan(planText = planJson, reasoning = raw.take(400))
+    }
+
+    private fun extractJsonBlock(content: String): String? {
+        val trimmed = content.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        if (trimmed.startsWith("{") && trimmed.contains("}")) {
+            return trimmed.substring(0, trimmed.lastIndexOf("}") + 1)
+        }
+        var startIndex = -1
+        var braceCount = 0
+        content.forEachIndexed { index, c ->
+            when (c) {
+                '{' -> {
+                    if (startIndex == -1) startIndex = index
+                    braceCount++
+                }
+                '}' -> {
+                    braceCount--
+                    if (braceCount == 0 && startIndex != -1) {
+                        return content.substring(startIndex, index + 1)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     fun getFullPromptLog(): String {
         // 如果内存中有完整的上下文（带截图信息的），优先展示
         if (messageContext.isNotEmpty()) {
             return formatMessageContext(messageContext)
         }
-        
+
         // 如果内存上下文为空，尝试从 UI 消息历史（持久化的）中恢复简版日志
         val messages = _uiState.value.messages
         if (messages.isNotEmpty()) {
@@ -696,7 +856,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        
+
         return ""
     }
 
@@ -786,9 +946,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     
     fun refreshModelClient() {
         viewModelScope.launch {
-            val baseUrl = preferencesRepository.getBaseUrlSync()
-            val apiKey = preferencesRepository.getApiKeySync() ?: "EMPTY"
-            modelClient = ModelClient(getApplication(), baseUrl, apiKey)
+            val executorConfig = resolveExecutorConfig() ?: return@launch
+            executorClient = ModelClient(getApplication(), executorConfig.baseUrl, executorConfig.apiKey)
+            val plannerConfig = resolvePlannerConfig()
+            if (plannerConfig != null) {
+                plannerClient = ModelClient(getApplication(), plannerConfig.baseUrl, plannerConfig.apiKey)
+            }
         }
     }
 
