@@ -27,11 +27,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.yield
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val DEFAULT_QUICK_PHRASE_CATEGORY = "常用"
+private val DEFAULT_QUICK_PHRASE_CATEGORIES = mapOf(
+    DEFAULT_QUICK_PHRASE_CATEGORY to listOf(
+        "打开微信并搜索会议记录",
+        "整理主屏截图到记忆空间",
+        "清理通知并截图"
+    )
+)
 
 data class ChatMessage(
     val id: String,
@@ -58,11 +70,8 @@ data class ChatUiState(
     val currentConversationId: String? = null,
     val currentConversationTitle: String? = null,
     val isDrawerOpen: Boolean = false,
-    val quickPhrases: List<String> = listOf(
-        "打开微信并搜索会议记录",
-        "整理主屏截图到记忆空间",
-        "清理通知并截图"
-    )
+    val quickPhraseCategories: Map<String, List<String>> = DEFAULT_QUICK_PHRASE_CATEGORIES,
+    val activeQuickPhraseCategory: String = DEFAULT_QUICK_PHRASE_CATEGORY
 )
 
 data class StepTiming(
@@ -76,6 +85,13 @@ data class StepTiming(
 data class PlannerPlan(
     val planText: String,
     val reasoning: String? = null
+)
+
+data class MemoryContext(
+    val enabled: Boolean,
+    val shouldInject: Boolean,
+    val summary: String,
+    val reason: String
 )
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -143,6 +159,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             launch {
                 conversationRepository.currentConversationTitle.collect { conversationTitle ->
                     _uiState.value = _uiState.value.copy(currentConversationTitle = conversationTitle)
+                }
+            }
+
+            launch {
+                combine(
+                    preferencesRepository.quickPhrasesJson,
+                    preferencesRepository.quickPhraseActiveCategory
+                ) { json, active ->
+                    val categories = decodeQuickPhraseMap(json)
+                    val activeCategory = active?.takeIf { categories.containsKey(it) } ?: categories.keys.firstOrNull() ?: DEFAULT_QUICK_PHRASE_CATEGORY
+                    categories to activeCategory
+                }.collect { pair ->
+                    _uiState.value = _uiState.value.copy(
+                        quickPhraseCategories = pair.first,
+                        activeQuickPhraseCategory = pair.second
+                    )
                 }
             }
             
@@ -258,16 +290,83 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun closeDrawer() {
         _uiState.value = _uiState.value.copy(isDrawerOpen = false)
     }
-    
-    fun addQuickPhrase(phrase: String) {
-        if (phrase.isBlank()) return
-        val current = _uiState.value.quickPhrases.toMutableList()
-        if (!current.contains(phrase)) {
-            current.add(phrase)
-            _uiState.value = _uiState.value.copy(quickPhrases = current)
+
+    fun setActiveQuickPhraseCategory(category: String) {
+        val categories = _uiState.value.quickPhraseCategories
+        if (!categories.containsKey(category)) return
+        _uiState.value = _uiState.value.copy(activeQuickPhraseCategory = category)
+        viewModelScope.launch {
+            preferencesRepository.saveQuickPhraseActiveCategory(category)
         }
     }
 
+    fun addQuickPhraseCategory(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val categories = _uiState.value.quickPhraseCategories.toMutableMap()
+        if (categories.containsKey(trimmed)) {
+            setActiveQuickPhraseCategory(trimmed)
+            return
+        }
+        categories[trimmed] = emptyList()
+        val active = trimmed
+        _uiState.value = _uiState.value.copy(
+            quickPhraseCategories = categories,
+            activeQuickPhraseCategory = active
+        )
+        viewModelScope.launch {
+            persistQuickPhrases(categories, active)
+        }
+    }
+
+    fun removeQuickPhraseCategory(name: String) {
+        if (name == DEFAULT_QUICK_PHRASE_CATEGORY) return
+        val categories = _uiState.value.quickPhraseCategories.toMutableMap()
+        if (!categories.containsKey(name)) return
+        categories.remove(name)
+        val fallbackActive = if (_uiState.value.activeQuickPhraseCategory == name) {
+            categories.keys.firstOrNull() ?: DEFAULT_QUICK_PHRASE_CATEGORY
+        } else {
+            _uiState.value.activeQuickPhraseCategory
+        }
+        val finalCategories = if (categories.isEmpty()) DEFAULT_QUICK_PHRASE_CATEGORIES else categories
+        _uiState.value = _uiState.value.copy(
+            quickPhraseCategories = finalCategories,
+            activeQuickPhraseCategory = fallbackActive
+        )
+        viewModelScope.launch {
+            persistQuickPhrases(finalCategories, fallbackActive)
+        }
+    }
+
+    fun addQuickPhrase(phrase: String) {
+        val text = phrase.trim()
+        if (text.isEmpty()) return
+        val activeCategory = _uiState.value.activeQuickPhraseCategory.ifBlank { DEFAULT_QUICK_PHRASE_CATEGORY }
+        val categories = _uiState.value.quickPhraseCategories.toMutableMap()
+        val list = categories[activeCategory]?.toMutableList() ?: mutableListOf()
+        if (list.contains(text)) return
+        list.add(text)
+        categories[activeCategory] = list
+        _uiState.value = _uiState.value.copy(quickPhraseCategories = categories)
+        viewModelScope.launch {
+            persistQuickPhrases(categories, activeCategory)
+        }
+    }
+
+    fun removeQuickPhrase(phrase: String) {
+        val activeCategory = _uiState.value.activeQuickPhraseCategory.ifBlank { DEFAULT_QUICK_PHRASE_CATEGORY }
+        val categories = _uiState.value.quickPhraseCategories.toMutableMap()
+        val list = categories[activeCategory]?.toMutableList() ?: return
+        val removed = list.remove(phrase)
+        if (!removed) return
+        categories[activeCategory] = list
+        _uiState.value = _uiState.value.copy(quickPhraseCategories = categories)
+        viewModelScope.launch {
+            persistQuickPhrases(categories, activeCategory)
+        }
+    }
+    
     fun sendQuickPhrase(phrase: String) {
         sendMessage(phrase)
     }
@@ -307,12 +406,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 AppRegistry.initialize(getApplication())
 
-                val plannerConfig = resolvePlannerConfig()
                 val executorConfig = resolveExecutorConfig()
-                if (plannerConfig == null || executorConfig == null) {
+                val plannerConfig = resolvePlannerConfig()
+                if (executorConfig == null) {
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        error = "Please configure and select planner/executor models first."
+                        error = "Please configure and select executor model first."
                     )
                     return@launch
                 }
@@ -325,29 +424,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                if (plannerConfig.apiKey.isBlank() || plannerConfig.apiKey == "EMPTY") {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = "Please fill the planner model API Key in model settings."
-                    )
-                    return@launch
-                }
-
                 val executorModelName = executorConfig.modelName.ifBlank { "autoglm-phone-9b" }
-                val plannerModelName = plannerConfig.modelName.ifBlank { "glm-4.6v" }
+                val plannerReady = plannerConfig != null && plannerConfig.apiKey.isNotBlank() && plannerConfig.apiKey != "EMPTY"
+                val plannerModelName = plannerConfig?.modelName?.ifBlank { "glm-4.6v" } ?: "glm-4.6v"
 
                 executorClient = ModelClient(getApplication(), executorConfig.baseUrl, executorConfig.apiKey)
-                plannerClient = ModelClient(getApplication(), plannerConfig.baseUrl, plannerConfig.apiKey)
+                plannerClient = if (plannerReady) {
+                    ModelClient(getApplication(), plannerConfig!!.baseUrl, plannerConfig.apiKey)
+                } else {
+                    null
+                }
                 actionExecutor = ActionExecutor(accessibilityService)
 
-                val memorySummary = buildMemorySummary()
+                val memoryContext = buildMemoryContext(userInput, plannerReady)
 
                 messageContext.clear()
                 stepTimings.clear()
 
                 saveCurrentMessages()
 
-                executeTaskLoop(userInput, executorModelName, plannerModelName, memorySummary)
+                executeTaskLoop(userInput, executorModelName, plannerModelName, memoryContext)
                 
             } catch (e: kotlinx.coroutines.CancellationException) {
                 Log.d("ChatViewModel", "Task cancelled")
@@ -383,7 +479,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(isPaused = newState)
         FloatingWindowService.getInstance()?.updatePauseStatus(newState)
     }
-    private suspend fun executeTaskLoop(userPrompt: String, executorModelName: String, plannerModelName: String, memorySummary: String) {
+    private suspend fun executeTaskLoop(userPrompt: String, executorModelName: String, plannerModelName: String, memoryContext: MemoryContext) {
         val accessibilityService = AutoGLMAccessibilityService.getInstance() ?: return
         val client = executorClient ?: return
         val planner = plannerClient
@@ -454,7 +550,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             if (stepCount == 0 && planner != null) {
                 try {
-                    currentPlan = generatePlannerPlan(planner, plannerModelName, userPrompt, memorySummary, screenshot, currentApp)
+                    currentPlan = generatePlannerPlan(planner, plannerModelName, userPrompt, memoryContext, screenshot, currentApp)
                     currentPlan?.let { plan ->
                         val planMessage = ChatMessage(
                             id = "plan_${System.currentTimeMillis()}",
@@ -477,9 +573,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val enrichedPrompt = buildString {
                     append(userPrompt)
-                    if (memorySummary.isNotBlank()) {
-                        append("\n[memory_space]\n")
-                        append(memorySummary)
+                    append("\n[memory_space]\n")
+                    if (memoryContext.enabled) {
+                        appendLine("relevance_hint: ${if (memoryContext.shouldInject) "high" else "low"} (reason: ${memoryContext.reason})")
+                        append(memoryContext.summary)
+                    } else {
+                        append(memoryContext.summary)
+                        append(" (reason: ${memoryContext.reason})")
                     }
                     currentPlan?.let {
                         append("\n[planner_plan]\n")
@@ -657,7 +757,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 planner?.let { plannerClient ->
                     try {
-                        val recoveryPlan = generateRecoveryPlan(plannerClient, plannerModelName, userPrompt, memorySummary, screenshot, result.message ?: response.action)
+                        val recoveryPlan = generateRecoveryPlan(plannerClient, plannerModelName, userPrompt, memoryContext, screenshot, result.message ?: response.action)
                         if (recoveryPlan != null) {
                             currentPlan = recoveryPlan
                             val recoveryText = "Last failure: ${result.message ?: "unknown"}\\nNew plan:\\n${recoveryPlan.planText}"
@@ -733,37 +833,57 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun buildMemorySummary(): String {
-        val enabled = preferencesRepository.isMemorySpaceEnabledSync()
-        if (!enabled) return "memory_space disabled"
+    private suspend fun buildMemoryContext(userPrompt: String, plannerReady: Boolean): MemoryContext {
+        val enabled = preferencesRepository.isMemorySpaceEnabledSync() && plannerReady
+        if (!enabled) return MemoryContext(enabled = false, shouldInject = false, summary = "memory_space unavailable", reason = if (plannerReady) "memory_space not enabled" else "planner (GLM-4.6V) not configured")
         val entries = memorySpaceRepository.getAllOnce()
-        if (entries.isEmpty()) return "memory_space empty"
-        return entries.joinToString(separator = "; ") { entry ->
+        if (entries.isEmpty()) return MemoryContext(enabled = true, shouldInject = false, summary = "memory_space empty", reason = "no entries")
+        val normalizedPrompt = userPrompt.lowercase()
+        val triggerKeywords = listOf("记忆", "memory", "桌面", "主屏", "app", "应用", "打开", "收藏", "常用", "习惯", "清单", "笔记", "记录", "记事本")
+        val matchKeyword = triggerKeywords.any { normalizedPrompt.contains(it) }
+        val matchByEntry = entries.any { entry ->
+            normalizedPrompt.contains(entry.appName.lowercase()) ||
+                (entry.alias?.lowercase()?.let { normalizedPrompt.contains(it) } == true)
+        }
+        val shouldInject = matchKeyword || matchByEntry
+        val summary = entries.joinToString(separator = "; ") { entry ->
             buildString {
                 append("${entry.appName}@page ${entry.pageIndex}")
                 entry.folder?.let { folder -> append(" folder:$folder") }
                 entry.tags?.let { tag -> append(" tags:$tag") }
-                entry.note?.let { note -> append(" note:${note.take(40)}") }
+                entry.note?.let { note -> append(" note:${note.take(200)}") }
             }
         }
+        val reason = when {
+            shouldInject && matchByEntry -> "prompt matched existing memory app/alias"
+            shouldInject -> "prompt matched memory keywords"
+            else -> "prompt not related to stored apps"
+        }
+        return MemoryContext(enabled = true, shouldInject = shouldInject, summary = summary, reason = reason)
     }
 
     private suspend fun generatePlannerPlan(
         planner: ModelClient,
         plannerModelName: String,
         userPrompt: String,
-        memorySummary: String,
+        memoryContext: MemoryContext,
         screenshot: Bitmap?,
         currentApp: String?
     ): PlannerPlan? {
         val systemPrompt = """
-            你是规划模型，请基于截图、用户目标和 memory_space 生成执行计划。
-            输出 JSON: {"plan":[{"step":"...", "expect":"..."}],"next_action_hint":"...","summary":"..."}
-            计划请精炼、中文描述。
+            你是规划模型（GLM-4.6V），负责理解界面与用户目标并给出可执行的计划，执行由 AutoGLM-Phone-9B 完成。
+            仅输出 JSON: {"plan":[{"step":"...", "expect":"..."}],"next_action_hint":"...","summary":"..."}。
+            - 只在 memory_space 被标记为可用时阅读，需结合目标/截图自行判断是否相关；若 relevance_hint 为低或状态为 muted/disabled，请忽略记忆。
+            - 计划需精炼、中文描述，每一步都可由执行模型直接操作。
+            - 不要臆造未在截图或记忆中的信息。
         """.trimIndent()
         val userText = buildString {
             appendLine("用户目标: $userPrompt")
-            appendLine("memory_space: $memorySummary")
+            appendLine("memory_space_state: ${if (memoryContext.enabled) "ready" else "disabled"}")
+            appendLine("memory_relevance_hint: ${if (memoryContext.shouldInject) "high" else "low"} | reason: ${memoryContext.reason}")
+            if (memoryContext.enabled) {
+                appendLine("memory_space: ${memoryContext.summary}")
+            }
             appendLine("如果有截图，请结合界面给出下一步操作。")
         }
         val messages = listOf(
@@ -782,17 +902,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         planner: ModelClient,
         plannerModelName: String,
         userPrompt: String,
-        memorySummary: String,
+        memoryContext: MemoryContext,
         screenshot: Bitmap?,
         failureReason: String
     ): PlannerPlan? {
         val systemPrompt = """
-            你是恢复规划模型，需要根据失败原因生成修正后的操作计划。
-            输出 JSON: {"plan":[{"step":"...", "expect":"..."}],"next_action_hint":"...","summary":"..."}
+            你是恢复规划模型（GLM-4.6V），需要根据失败原因生成修正后的操作计划，执行仍由 AutoGLM-Phone-9B 完成。
+            仅输出 JSON: {"plan":[{"step":"...", "expect":"..."}],"next_action_hint":"...","summary":"..."}。
+            memory_space 如可用需自行判断与任务相关性；如 relevance_hint 为低或状态为 disabled，请忽略记忆。
         """.trimIndent()
         val userText = buildString {
             appendLine("用户目标: $userPrompt")
-            appendLine("memory_space: $memorySummary")
+            appendLine("memory_space_state: ${if (memoryContext.enabled) "ready" else "disabled"}")
+            appendLine("memory_relevance_hint: ${if (memoryContext.shouldInject) "high" else "low"} | reason: ${memoryContext.reason}")
+            if (memoryContext.enabled) {
+                appendLine("memory_space: ${memoryContext.summary}")
+            }
             appendLine("失败原因: $failureReason")
             appendLine("请给出新的执行路径。")
         }
@@ -806,6 +931,40 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val raw = planner.requestRaw(messages, plannerModelName, maxTokens = 700, temperature = 0.2)
         val planJson = extractJsonBlock(raw) ?: raw
         return PlannerPlan(planText = planJson, reasoning = raw.take(400))
+    }
+
+    private fun decodeQuickPhraseMap(json: String?): Map<String, List<String>> {
+        if (json.isNullOrBlank()) return DEFAULT_QUICK_PHRASE_CATEGORIES
+        return try {
+            val obj = JSONObject(json)
+            val result = mutableMapOf<String, List<String>>()
+            obj.keys().forEach { key ->
+                val arr = obj.optJSONArray(key) ?: return@forEach
+                val phrases = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i)
+                    if (value.isNotBlank()) phrases.add(value)
+                }
+                result[key] = phrases
+            }
+            if (result.isEmpty()) DEFAULT_QUICK_PHRASE_CATEGORIES else result
+        } catch (e: Exception) {
+            DEFAULT_QUICK_PHRASE_CATEGORIES
+        }
+    }
+
+    private fun encodeQuickPhraseMap(map: Map<String, List<String>>): String {
+        val obj = JSONObject()
+        map.forEach { (key, values) ->
+            obj.put(key, JSONArray(values))
+        }
+        return obj.toString()
+    }
+
+    private suspend fun persistQuickPhrases(categories: Map<String, List<String>>, activeCategory: String) {
+        val safeActive = if (categories.containsKey(activeCategory)) activeCategory else categories.keys.firstOrNull() ?: DEFAULT_QUICK_PHRASE_CATEGORY
+        preferencesRepository.saveQuickPhrasesJson(encodeQuickPhraseMap(categories))
+        preferencesRepository.saveQuickPhraseActiveCategory(safeActive)
     }
 
     private fun extractJsonBlock(content: String): String? {
@@ -949,9 +1108,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val executorConfig = resolveExecutorConfig() ?: return@launch
             executorClient = ModelClient(getApplication(), executorConfig.baseUrl, executorConfig.apiKey)
             val plannerConfig = resolvePlannerConfig()
-            if (plannerConfig != null) {
-                plannerClient = ModelClient(getApplication(), plannerConfig.baseUrl, plannerConfig.apiKey)
-            }
+            plannerClient = if (plannerConfig != null && plannerConfig.apiKey.isNotBlank() && plannerConfig.apiKey != "EMPTY") {
+                ModelClient(getApplication(), plannerConfig.baseUrl, plannerConfig.apiKey)
+            } else null
         }
     }
 

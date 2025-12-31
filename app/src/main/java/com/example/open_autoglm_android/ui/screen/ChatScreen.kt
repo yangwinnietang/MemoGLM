@@ -66,7 +66,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(
     modifier: Modifier = Modifier,
@@ -233,9 +233,15 @@ fun ChatScreen(
 
                 item {
                     QuickPhrasePanel(
-                        phrases = uiState.quickPhrases,
+                        categories = uiState.quickPhraseCategories.keys.toList(),
+                        activeCategory = uiState.activeQuickPhraseCategory,
+                        phrases = uiState.quickPhraseCategories[uiState.activeQuickPhraseCategory].orEmpty(),
+                        onSelectCategory = { viewModel.setActiveQuickPhraseCategory(it) },
                         onSend = { phrase -> viewModel.sendQuickPhrase(phrase) },
-                        onAdd = { phrase -> viewModel.addQuickPhrase(phrase) }
+                        onAddPhrase = { phrase -> viewModel.addQuickPhrase(phrase) },
+                        onRemovePhrase = { phrase -> viewModel.removeQuickPhrase(phrase) },
+                        onAddCategory = { viewModel.addQuickPhraseCategory(it) },
+                        onRemoveCategory = { viewModel.removeQuickPhraseCategory(it) }
                     )
                 }
             }
@@ -690,12 +696,21 @@ private fun StatusPill(text: String) {
 
 @Composable
 private fun QuickPhrasePanel(
+    categories: List<String>,
+    activeCategory: String,
     phrases: List<String>,
+    onSelectCategory: (String) -> Unit,
     onSend: (String) -> Unit,
-    onAdd: (String) -> Unit
+    onAddPhrase: (String) -> Unit,
+    onRemovePhrase: (String) -> Unit,
+    onAddCategory: (String) -> Unit,
+    onRemoveCategory: (String) -> Unit
 ) {
-    var showDialog by remember { mutableStateOf(false) }
+    var showPhraseDialog by remember { mutableStateOf(false) }
+    var showCategoryDialog by remember { mutableStateOf(false) }
     var newPhrase by remember { mutableStateOf("") }
+    var newCategory by remember { mutableStateOf("") }
+    var pendingDeleteCategory by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -707,32 +722,73 @@ private fun QuickPhrasePanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("快捷短语", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            IconButton(onClick = { showDialog = true }) {
-                Icon(Icons.Default.PlaylistAdd, contentDescription = "添加短语")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconButton(onClick = { showCategoryDialog = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "新增分类")
+                }
+                IconButton(onClick = { showPhraseDialog = true }) {
+                    Icon(Icons.Default.PlaylistAdd, contentDescription = "添加短语")
+                }
             }
         }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            categories.forEach { category ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (category == activeCategory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .combinedClickable(
+                            onClick = { onSelectCategory(category) },
+                            onLongClick = {
+                                if (categories.size > 1) {
+                                    pendingDeleteCategory = category
+                                }
+                            }
+                        )
+                ) {
+                    Text(
+                        text = category,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (category == activeCategory) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             phrases.forEach { phrase ->
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .clickable { onSend(phrase) }
-                        .padding(horizontal = 0.dp, vertical = 0.dp)
+                    modifier = Modifier.padding(horizontal = 0.dp, vertical = 0.dp)
                 ) {
-                    Text(
-                        text = phrase,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clickable { onSend(phrase) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(text = phrase, style = MaterialTheme.typography.bodyMedium)
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "删除短语",
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { onRemovePhrase(phrase) },
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
     }
 
-    if (showDialog) {
+    if (showPhraseDialog) {
         AlertDialog(
-            onDismissRequest = { showDialog = false },
+            onDismissRequest = { showPhraseDialog = false },
             title = { Text("添加快捷短语") },
             text = {
                 OutlinedTextField(
@@ -746,16 +802,65 @@ private fun QuickPhrasePanel(
                 TextButton(onClick = {
                     val text = newPhrase.trim()
                     if (text.isNotEmpty()) {
-                        onAdd(text)
+                        onAddPhrase(text)
                         newPhrase = ""
-                        showDialog = false
+                        showPhraseDialog = false
                     }
                 }) {
                     Text("保存")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDialog = false }) { Text("取消") }
+                TextButton(onClick = { showPhraseDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showCategoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showCategoryDialog = false },
+            title = { Text("新增分类") },
+            text = {
+                OutlinedTextField(
+                    value = newCategory,
+                    onValueChange = { newCategory = it },
+                    placeholder = { Text("如：工作/生活/学习") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val text = newCategory.trim()
+                    if (text.isNotEmpty()) {
+                        onAddCategory(text)
+                        newCategory = ""
+                        showCategoryDialog = false
+                    }
+                }) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCategoryDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    pendingDeleteCategory?.let { category ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCategory = null },
+            title = { Text("删除分类") },
+            text = { Text("删除后该分类下的快捷短语将一起移除：$category") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRemoveCategory(category)
+                    pendingDeleteCategory = null
+                }) {
+                    Text("删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteCategory = null }) { Text("取消") }
             }
         )
     }

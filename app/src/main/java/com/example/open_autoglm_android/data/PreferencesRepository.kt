@@ -28,6 +28,8 @@ object PreferenceKeys {
     val MEMORY_SPACE_ENABLED = booleanPreferencesKey("memory_space_enabled")
     val PLANNER_MODEL_ID = longPreferencesKey("planner_model_id")
     val EXECUTOR_MODEL_ID = longPreferencesKey("executor_model_id")
+    val QUICK_PHRASES_JSON = stringPreferencesKey("quick_phrases_json")
+    val QUICK_PHRASE_ACTIVE_CATEGORY = stringPreferencesKey("quick_phrase_active_category")
 }
 
 enum class InputMode(val value: Int) {
@@ -84,6 +86,14 @@ class PreferencesRepository(private val context: Context) {
 
     val executorModelId: Flow<Long?> = context.dataStore.data.map { preferences ->
         preferences[PreferenceKeys.EXECUTOR_MODEL_ID]
+    }
+
+    val quickPhrasesJson: Flow<String?> = context.dataStore.data.map { preferences ->
+        preferences[PreferenceKeys.QUICK_PHRASES_JSON]
+    }
+
+    val quickPhraseActiveCategory: Flow<String?> = context.dataStore.data.map { preferences ->
+        preferences[PreferenceKeys.QUICK_PHRASE_ACTIVE_CATEGORY]
     }
 
     suspend fun saveApiKey(apiKey: String) {
@@ -173,6 +183,18 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveQuickPhrasesJson(json: String) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferenceKeys.QUICK_PHRASES_JSON] = json
+        }
+    }
+
+    suspend fun saveQuickPhraseActiveCategory(category: String) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferenceKeys.QUICK_PHRASE_ACTIVE_CATEGORY] = category
+        }
+    }
+
     suspend fun getApiKeySync(): String? {
         return context.dataStore.data.map { it[PreferenceKeys.API_KEY] }.firstOrNull()
     }
@@ -240,6 +262,18 @@ class PreferencesRepository(private val context: Context) {
     suspend fun getExecutorModelIdSync(): Long? {
         return context.dataStore.data.map {
             it[PreferenceKeys.EXECUTOR_MODEL_ID]
+        }.firstOrNull()
+    }
+
+    suspend fun getQuickPhrasesJsonSync(): String? {
+        return context.dataStore.data.map {
+            it[PreferenceKeys.QUICK_PHRASES_JSON]
+        }.firstOrNull()
+    }
+
+    suspend fun getQuickPhraseActiveCategorySync(): String? {
+        return context.dataStore.data.map {
+            it[PreferenceKeys.QUICK_PHRASE_ACTIVE_CATEGORY]
         }.firstOrNull()
     }
 }
